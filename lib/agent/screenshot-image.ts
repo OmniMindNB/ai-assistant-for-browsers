@@ -1,5 +1,6 @@
 // 截图瘦身的纯逻辑。canvas 调用留在 background.ts——这里只有尺寸计算与编码，
 // 这样边界情况（极端长图、大数据编码）可以脱离浏览器环境测试。
+import type { ScreenshotRegion } from '../messaging';
 
 /** Anthropic 计价按像素数走；1280×800 约 1365 token，是画质与成本的平衡点。 */
 export const SCREENSHOT_MAX_EDGE = 1280;
@@ -12,6 +13,21 @@ export interface ScreenshotResizePlan {
   width: number;
   height: number;
   resized: boolean;
+}
+
+export function planScreenshotCrop(region: ScreenshotRegion, bitmapWidth: number, bitmapHeight: number) {
+  const { x, y, width, height, pixelRatio } = region;
+  if (![x, y, width, height, pixelRatio].every(Number.isFinite) ||
+      width <= 0 || height <= 0 || pixelRatio <= 0) {
+    throw new RangeError('截图选区无效。');
+  }
+
+  const left = Math.max(0, Math.ceil(x * pixelRatio));
+  const top = Math.max(0, Math.ceil(y * pixelRatio));
+  const right = Math.min(bitmapWidth, Math.floor((x + width) * pixelRatio));
+  const bottom = Math.min(bitmapHeight, Math.floor((y + height) * pixelRatio));
+  if (right <= left || bottom <= top) throw new RangeError('截图选区超出可见区域。');
+  return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 export function planScreenshotResize(width: number, height: number, maxEdge: number): ScreenshotResizePlan {

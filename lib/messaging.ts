@@ -24,6 +24,8 @@ export type MessageType =
   | 'FILL_FORM'
   | 'PROBE_CLICK_TARGET'
   | 'CAPTURE_SCREENSHOT'
+  | 'PREPARE_SCREENSHOT_SELECTION'
+  | 'CAPTURE_SCREENSHOT_REGION'
   | 'SET_STYLE'
   | 'MODIFY_DOM'
   | 'CLICK_ELEMENT'
@@ -283,6 +285,26 @@ export interface CaptureScreenshotPayload {
   format?: 'png' | 'jpeg';
   quality?: number;
 }
+
+export interface ScreenshotRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** 每个可见视口 CSS 像素对应的截图像素数。 */
+  pixelRatio: number;
+}
+
+export const SCREENSHOT_SELECTION_PORT = 'runi:screenshot-selection';
+
+export interface ScreenshotSelectionLabels {
+  hint: string;
+  cancel: string;
+}
+
+export type ScreenshotSelectionResult =
+  | { region: ScreenshotRegion | null }
+  | { error: string };
 
 export interface CaptureScreenshotResult {
   /** 已缩放重编码后的 data URL。 */

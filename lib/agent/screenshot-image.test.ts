@@ -1,5 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { SCREENSHOT_MAX_EDGE, encodeBase64, planScreenshotResize } from './screenshot-image';
+import { SCREENSHOT_MAX_EDGE, encodeBase64, planScreenshotCrop, planScreenshotResize } from './screenshot-image';
+
+describe('planScreenshotCrop', () => {
+  it('maps viewport coordinates to a high-density screenshot', () => {
+    expect(planScreenshotCrop({
+      x: 25, y: 50, width: 150, height: 100, pixelRatio: 2,
+    }, 1600, 1200)).toEqual({ x: 50, y: 100, width: 300, height: 200 });
+  });
+
+  it('clips the selected region to the screenshot', () => {
+    expect(planScreenshotCrop({
+      x: -10, y: 70, width: 30, height: 40, pixelRatio: 2,
+    }, 200, 200)).toEqual({ x: 0, y: 140, width: 40, height: 60 });
+  });
+
+  it('rejects a region outside the viewport', () => {
+    expect(() => planScreenshotCrop({
+      x: 110, y: 0, width: 20, height: 10, pixelRatio: 2,
+    }, 200, 200)).toThrow();
+  });
+
+  it('preserves the selected pixel coordinates when the viewport width changes before capture', () => {
+    expect(planScreenshotCrop({
+      x: 170, y: 150, width: 120, height: 80, pixelRatio: 2,
+    }, 1612, 1416)).toEqual({ x: 340, y: 300, width: 240, height: 160 });
+  });
+});
 
 describe('planScreenshotResize', () => {
   it('已经小于上限时不放大', () => {

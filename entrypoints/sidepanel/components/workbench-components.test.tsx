@@ -51,6 +51,7 @@ const chatStore = {
   clearQuotedSelection: vi.fn(),
   quoteReply: vi.fn(),
   addAttachmentFiles: vi.fn(),
+  capturePageScreenshot: vi.fn(),
   removeAttachment: vi.fn(),
   retryAttachment: vi.fn(),
   disposeAttachments: vi.fn(),
@@ -260,6 +261,7 @@ const composerProps: WorkbenchComposerProps = {
   onClearQuotedSelection: vi.fn(),
   attachments: [],
   onAddAttachmentFiles: vi.fn(),
+  onCapturePageScreenshot: vi.fn(),
   onRemoveAttachment: vi.fn(),
   onRetryAttachment: vi.fn(),
   tabReferences: [],
@@ -741,6 +743,23 @@ describe('workbench composer', () => {
     expect(screen.getByRole('menu', { name: 'Add content' })).toBeVisible();
 
     await user.click(trigger);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('starts region selection from the insert menu without sending the draft', async () => {
+    const user = userEvent.setup();
+    const onCapturePageScreenshot = vi.fn();
+    const onSend = vi.fn();
+    render(<ComposerHarness onCapturePageScreenshot={onCapturePageScreenshot} onSend={onSend} />);
+
+    const input = screen.getByRole('textbox');
+    await user.type(input, 'What does this chart show?');
+    await user.click(screen.getByRole('button', { name: 'Add content' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Capture region' }));
+
+    expect(onCapturePageScreenshot).toHaveBeenCalledOnce();
+    expect(onSend).not.toHaveBeenCalled();
+    expect(input).toHaveValue('What does this chart show?');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 

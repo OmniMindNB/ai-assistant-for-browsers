@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   sendMessage: vi.fn(),
+  captureScreenshotRegion: vi.fn(),
   runPortPostMessage: vi.fn(),
   getActiveProvider: vi.fn(),
   replaceConversationMessages: vi.fn(),
@@ -78,6 +79,10 @@ vi.mock('@/lib/messaging', async (importOriginal) => ({
   sendMessage: mocks.sendMessage,
 }));
 
+vi.mock('@/lib/workbench/capture-screenshot-region', () => ({
+  captureScreenshotRegion: mocks.captureScreenshotRegion,
+}));
+
 vi.mock('@/lib/settings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/settings')>()),
   ensureDevProvider: vi.fn(),
@@ -109,6 +114,13 @@ const provider = {
 };
 
 const DEFAULT_TAB_ID = 7;
+const screenshot = {
+  dataUrl: 'data:image/jpeg;base64,AQID',
+  base64: 'AQID',
+  mimeType: 'image/jpeg',
+  width: 100,
+  height: 100,
+};
 
 /** 建立面板 <-> background 的假 Port 连接（真实场景下面板挂载时 restoreTabConversation()
  * 会做这件事）。多数用例需要先连上 Port，runAgent 发的 startRun 消息才有地方可去——
@@ -173,6 +185,7 @@ function parsingPdfAttachment() {
 describe('chat store page context', () => {
   beforeEach(() => {
     mocks.sendMessage.mockReset();
+    mocks.captureScreenshotRegion.mockReset();
     mocks.runPortPostMessage.mockReset();
     mocks.getActiveProvider.mockReset().mockResolvedValue(provider);
     mocks.replaceConversationMessages.mockReset().mockResolvedValue(undefined);
@@ -199,6 +212,86 @@ describe('chat store page context', () => {
   // so a leftover run or armed timer from one test can't leak state into the next.
   afterEach(() => {
     useChat.getState().clear();
+  });
+
+  it('stages a screenshot for the panel tab and sends it only on submit', async () => {
+    await connectPort();
+    let resolveCapture!: (value: typeof screenshot) => void;
+    mocks.captureScreenshotRegion.mockReturnValueOnce(new Promise((resolve) => { resolveCapture = resolve; }));
+
+    const pendingCapture = useChat.getState().capturePageScreenshot();
+    expect(mocks.captureScreenshotRegion).toHaveBeenCalledWith(
+      DEFAULT_TAB_ID, expect.objectContaining({ hint: expect.any(String) }), expect.any(AbortSignal),
+    );
+    expect(useChat.getState().pendingAttachments).toMatchObject([{ status: 'capturing' }]);
+    expect(await useChat.getState().send('Describe this')).toBe(false);
+    await useChat.getState().capturePageScreenshot();
+    expect(mocks.captureScreenshotRegion).toHaveBeenCalledOnce();
+
+    resolveCapture(screenshot);
+    await pendingCapture;
+    expect(lastStartRunCall()).toBeUndefined();
+    expect(useChat.getState().pendingAttachments).toMatchObject([{
+      status: 'ready',
+      attachment: { kind: 'image', size: 3, dataUrl: screenshot.dataUrl },
+    }]);
+
+    mocks.sendMessage.mockResolvedValue({ ok: true, data: { id: DEFAULT_TAB_ID, url: 'https://example.com/' } });
+    expect(await useChat.getState().send('Describe this')).toBe(true);
+    expect(lastStartRunCall()).toMatchObject({
+      images: [{ type: 'image', data: 'AQID', mimeType: 'image/jpeg' }],
+      displayMessage: { attachments: [{ kind: 'image', dataUrl: screenshot.dataUrl }] },
+    });
+  });
+
+  it.each(['remove', 'clear'])('ignores a screenshot result after %s', async (action) => {
+    await connectPort();
+    let resolveCapture!: (value: typeof screenshot) => void;
+    mocks.captureScreenshotRegion.mockReturnValueOnce(new Promise((resolve) => { resolveCapture = resolve; }));
+    const pendingCapture = useChat.getState().capturePageScreenshot();
+    const { pendingAttachments, clear, removeAttachment } = useChat.getState();
+    if (action === 'clear') clear();
+    else removeAttachment(pendingAttachments[0].id);
+
+    expect(mocks.captureScreenshotRegion.mock.calls[0][2].aborted).toBe(true);
+    resolveCapture(screenshot);
+    await pendingCapture;
+    expect(useChat.getState().pendingAttachments).toEqual([]);
+  });
+
+  it('clears a screenshot added while the next conversation is loading', async () => {
+    await connectPort();
+    let finishOpen!: (records: []) => void;
+    mocks.getConversationMessages.mockReturnValueOnce(new Promise((resolve) => { finishOpen = resolve; }));
+    const opening = useChat.getState().openConversation('another-chat');
+    mocks.captureScreenshotRegion.mockResolvedValueOnce(screenshot);
+    await useChat.getState().capturePageScreenshot();
+    expect(useChat.getState().pendingAttachments).toMatchObject([{ status: 'ready' }]);
+
+    finishOpen([]);
+    expect(await opening).toBe(true);
+    expect(useChat.getState().pendingAttachments).toEqual([]);
+  });
+
+  it('releases the attachment slot when screenshot capture fails', async () => {
+    await connectPort();
+    mocks.captureScreenshotRegion.mockRejectedValueOnce(new Error('Capture failed')).mockResolvedValueOnce(screenshot);
+
+    await useChat.getState().capturePageScreenshot();
+    expect(useChat.getState().pendingAttachments).toEqual([]);
+    expect(useChat.getState().error).toBe('Could not capture a region on this page.');
+
+    await useChat.getState().capturePageScreenshot();
+    expect(useChat.getState().pendingAttachments).toMatchObject([{ status: 'ready' }]);
+    expect(useChat.getState().error).toBeNull();
+  });
+
+  it('drops a cancelled selection without reporting a capture failure', async () => {
+    await connectPort();
+    mocks.captureScreenshotRegion.mockResolvedValueOnce(null);
+
+    await useChat.getState().capturePageScreenshot();
+    expect(useChat.getState()).toMatchObject({ pendingAttachments: [], error: null });
   });
 
   it('publishes an available http tab', async () => {

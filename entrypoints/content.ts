@@ -20,6 +20,7 @@ import {
 } from '@/lib/agent/agent-overlay';
 import { isExtensionContextInvalidatedError, runIgnoringOrphanContext } from '@/lib/extension-context';
 import { initSelectionAskBubble } from '@/lib/selection-ask-bubble';
+import { handleScreenshotSelectionPort } from '@/lib/workbench/screenshot-selection';
 
 // Content Script：页面交互层（ref: technical-plan.md §3.2、§4.1）
 export default defineContentScript({
@@ -39,6 +40,10 @@ export default defineContentScript({
             respond(message.id, sendResponse, getSelection);
             return true;
           }
+          if (message.type === 'PREPARE_SCREENSHOT_SELECTION') {
+            sendResponse({ id: message.id, ok: true });
+            return false;
+          }
           if (message.type === 'SET_AGENT_OVERLAY') {
             const payload = message.payload as SetAgentOverlayPayload;
             respond(message.id, sendResponse, (): SetAgentOverlayResult => {
@@ -54,6 +59,7 @@ export default defineContentScript({
           return false;
         },
       );
+      browser.runtime.onConnect.addListener(handleScreenshotSelectionPort);
 
       void initSelectionAskBubble();
       initAgentCursorBridge();

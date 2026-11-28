@@ -156,6 +156,7 @@ export type ReadyPendingAttachment = PendingAttachmentBase & {
 };
 export type PendingAttachment =
   | ReadyPendingAttachment
+  | Pick<PendingAttachmentBase, 'id' | 'name'> & { status: 'capturing'; kind: 'image' }
   | PendingAttachmentBase & {
       status: 'queued' | 'parsing';
       taskId: string; file: File; kind: 'text' | 'image' | 'pdf';
@@ -169,7 +170,7 @@ export type PendingAttachment =
     };
 
 export function isAttachmentBusy(item: PendingAttachment): boolean {
-  return item.status === 'queued' || item.status === 'parsing';
+  return item.status === 'queued' || item.status === 'parsing' || item.status === 'capturing';
 }
 
 /** Shared request gate: no model request may start while local attachment work is unsettled. */

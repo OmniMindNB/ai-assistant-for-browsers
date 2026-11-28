@@ -1,5 +1,5 @@
 import { attachmentFailureLabel, type MessageAttachment, type PendingAttachment } from '@/lib/chat/attachments';
-import { useTranslation } from '@/lib/i18n';
+import { useTranslation, type TranslationKey } from '@/lib/i18n';
 import { useId } from 'react';
 import {
   IconAlertTriangle,
@@ -25,19 +25,25 @@ export type AttachmentChipProps =
 
 type ChipStatus = PendingAttachment['status'] | 'history';
 
+const statusLabels: Partial<Record<ChipStatus, TranslationKey>> = {
+  queued: 'workbench.attachmentQueued',
+  parsing: 'workbench.attachmentParsing',
+  capturing: 'workbench.screenshotCapturing',
+};
+
 function chipClass(status: ChipStatus): string {
   const base = 'inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-1 text-xs';
   if (status === 'error') {
     return `${base} border-red-200 bg-red-50 text-red-700 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-300`;
   }
-  if (status === 'queued' || status === 'parsing') {
+  if (status === 'queued' || status === 'parsing' || status === 'capturing') {
     return `${base} border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-900/70 dark:bg-indigo-950/40 dark:text-indigo-300`;
   }
   return `${base} border-neutral-200 bg-white text-neutral-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300`;
 }
 
 function AttachmentStatusIcon({ status, truncated }: { status: ChipStatus; truncated: boolean }) {
-  if (status === 'queued' || status === 'parsing') {
+  if (status === 'queued' || status === 'parsing' || status === 'capturing') {
     return <IconLoader className="h-3.5 w-3.5 shrink-0 animate-spin" />;
   }
   if (status === 'error' || truncated) {
@@ -67,11 +73,7 @@ export function AttachmentChip(props: AttachmentChipProps) {
   const truncated = readyPdf?.truncated
     ?? (readyAttachment?.kind === 'text' ? readyAttachment.truncated : false);
   const hasPdfTruncationDescription = readyPdf?.truncated ?? false;
-  const stateLabel = status === 'queued'
-    ? t('workbench.attachmentQueued')
-    : status === 'parsing'
-      ? t('workbench.attachmentParsing')
-      : null;
+  const stateLabel = statusLabels[status];
 
   return (
     <div
@@ -87,7 +89,7 @@ export function AttachmentChip(props: AttachmentChipProps) {
         <AttachmentStatusIcon status={status} truncated={truncated} />
       )}
       <span className="max-w-[120px] truncate">{name}</span>
-      {stateLabel && <span className="shrink-0 text-current/80">{stateLabel}</span>}
+      {stateLabel && <span className="shrink-0 text-current/80">{t(stateLabel)}</span>}
       {progress !== null && (
         <span className="shrink-0 tabular-nums">{t('workbench.attachmentProgress', { progress })}</span>
       )}

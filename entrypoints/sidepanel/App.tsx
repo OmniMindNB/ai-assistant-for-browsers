@@ -68,6 +68,7 @@ export default function App() {
     clearQuotedSelection,
     quoteReply,
     addAttachmentFiles,
+    capturePageScreenshot,
     removeAttachment,
     retryAttachment,
     disposeAttachments,
@@ -444,6 +445,7 @@ export default function App() {
             onSelectProviderModel={selectProviderAndModel}
             onClearQuotedSelection={clearQuotedSelection}
             onAddAttachmentFiles={addAttachmentFiles}
+            onCapturePageScreenshot={capturePageScreenshot}
             onRemoveAttachment={removeAttachment}
             onRetryAttachment={retryAttachment}
             tabReferences={referencedTabs}

@@ -14,10 +14,8 @@ function isMissingReceiverError(error: unknown): boolean {
   return message.includes('Receiving end does not exist');
 }
 
-// 除 EXTRACT_PAGE/GET_SELECTION 外的所有工具都走 executeInTab（scripting.executeScript
-// 现场注入函数执行），天然不依赖内容脚本提前跑起来。这两个消息类型依赖 entrypoints/content.ts
-// 里注册的静态监听器（因为要用到 Readability 等无法内联进 executeScript func 的依赖），
-// 所以只有它们需要这层“按需注入后重试一次”的兜底。
+// 正文提取、文字选区和截图框选等功能依赖 entrypoints/content.ts 里注册的静态监听器，
+// 因此在已经打开的页面上需要这层“按需注入后重试一次”的兜底。
 export async function sendToContentScript<T>(
   tabId: number,
   message: Message,

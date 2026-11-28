@@ -77,6 +77,7 @@ import { getCurrentLocale, t } from '@/lib/i18n';
 import { loadRedactionSettings } from '@/lib/redaction';
 import { buildConversationExport, exportFileName, renderConversationExportMarkdown } from '@/lib/chat/conversation-export';
 import { downloadTextFile } from '@/lib/workbench/download-file';
+import { captureScreenshotRegion } from '@/lib/workbench/capture-screenshot-region';
 import { isCurrentTabReadable } from '@/lib/current-tab-readability';
 import {
   BUILTIN_SUMMARIZE_ID,
@@ -154,6 +155,7 @@ interface ChatState {
   /** 把侧边栏里选中的一段助手回复设为待发送引用（追问），并让输入框获得焦点。 */
   quoteReply: (text: string) => void;
   addAttachmentFiles: (files: FileList | File[]) => Promise<void>;
+  capturePageScreenshot: () => Promise<void>;
   removeAttachment: (id: string) => void;
   retryAttachment: (id: string) => Promise<void>;
   disposeAttachments: () => void;
@@ -453,6 +455,7 @@ const successfulDeletedConversationIds = new Set<string>();
 const pendingDeletionGenerations = new Map<string, number>();
 let conversationMutationGeneration = 0;
 const pdfParseQueue = new PdfParseQueue(2);
+let screenshotSelection: { id: string; controller: AbortController } | undefined;
 
 type StoreSet = (
   partial: Partial<ChatState> | ((state: ChatState) => Partial<ChatState>),
@@ -497,7 +500,7 @@ function replacePendingAttachment(
   set: StoreSet,
   id: string,
   taskId: string,
-  replace: (current: PendingAttachment) => PendingAttachment,
+  replace: (current: Extract<PendingAttachment, { taskId: string }>) => PendingAttachment,
 ): void {
   set((state) => ({
     pendingAttachments: state.pendingAttachments.map((item) =>
@@ -719,13 +722,62 @@ export const useChat = create<ChatState>((set, get) => ({
     set({ quotedSelection: quoted, quotedContext: null, quotedSource: 'reply', pendingFocusToken: Date.now() });
   },
 
+  capturePageScreenshot: async () => {
+    const { busy, pendingAttachments } = get();
+    if (busy || activeRun || hasBusyAttachments(pendingAttachments)) return;
+    if (pendingAttachments.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+      set({ error: t('workbench.attachmentLimitReached', { max: MAX_ATTACHMENTS_PER_MESSAGE }), retryAction: null });
+      return;
+    }
+    const tabId = panelTabId;
+    if (tabId === null) {
+      set({ error: t('workbench.screenshotFailed'), retryAction: null });
+      return;
+    }
+
+    const id = crypto.randomUUID();
+    const name = t('workbench.screenshotName');
+    const pending = { id, name, kind: 'image', status: 'capturing' } as const;
+    const selection = { id, controller: new AbortController() };
+    screenshotSelection = selection;
+    set({ pendingAttachments: [...pendingAttachments, pending], error: null, retryAction: null });
+
+    try {
+      const screenshot = await captureScreenshotRegion(tabId, {
+        hint: t('workbench.screenshotSelectionHint'),
+        cancel: t('common.cancel'),
+      }, selection.controller.signal);
+      if (!get().pendingAttachments.includes(pending)) return;
+      if (!screenshot || panelTabId !== tabId) {
+        get().removeAttachment(id);
+        return;
+      }
+
+      const { dataUrl, base64, mimeType } = screenshot;
+      const base = { id, name, kind: 'image', size: atob(base64).length, mimeType } as const;
+      const ready: PendingAttachment = { ...base, status: 'ready', attachment: { ...base, dataUrl } };
+      set((state) => ({
+        pendingAttachments: state.pendingAttachments.map((item) => item === pending ? ready : item),
+      }));
+    } catch {
+      if (!get().pendingAttachments.includes(pending)) return;
+      set((state) => ({
+        pendingAttachments: state.pendingAttachments.filter((item) => item !== pending),
+        error: t('workbench.screenshotFailed'),
+        retryAction: null,
+      }));
+    } finally {
+      if (screenshotSelection === selection) screenshotSelection = undefined;
+    }
+  },
+
   addAttachmentFiles: async (files) => {
     const list = Array.from(files);
     if (list.length === 0) return;
     const available = MAX_ATTACHMENTS_PER_MESSAGE - get().pendingAttachments.length;
     const selected = list.slice(0, Math.max(0, available));
     const origin = captureConversationOrigin(get);
-    const reserved: PendingAttachment[] = selected.map((file) => {
+    const reserved = selected.map((file) => {
       const id = crypto.randomUUID();
       const taskId = crypto.randomUUID();
       const kind = classifyFile(file);
@@ -743,7 +795,7 @@ export const useChat = create<ChatState>((set, get) => ({
         return { ...base, kind, status: 'error', reason: 'too-large', retryable: false };
       }
       return { ...base, kind, taskId, status: 'queued' };
-    });
+    }) satisfies PendingAttachment[];
     const limitMessage = list.length > selected.length
       ? t('workbench.attachmentLimitReached', { max: MAX_ATTACHMENTS_PER_MESSAGE })
       : undefined;
@@ -756,7 +808,7 @@ export const useChat = create<ChatState>((set, get) => ({
     // a free queue slot promotes any PDF to parsing.
     await Promise.resolve();
     await Promise.all(reserved.map(async (item) => {
-      if (item.status === 'error' || item.status === 'ready') return;
+      if (item.status === 'error') return;
       if (item.kind === 'pdf') return parseReservedPdf(set, get, item, origin);
 
       const result = await readAttachment(item.file, item.id);
@@ -784,6 +836,7 @@ export const useChat = create<ChatState>((set, get) => ({
   },
 
   removeAttachment: (id) => {
+    if (screenshotSelection?.id === id) screenshotSelection.controller.abort();
     const item = get().pendingAttachments.find((candidate) => candidate.id === id);
     if (item && (item.status === 'queued' || item.status === 'parsing')) pdfParseQueue.cancel(item.taskId);
     set((state) => ({
@@ -814,6 +867,7 @@ export const useChat = create<ChatState>((set, get) => ({
   },
 
   disposeAttachments: () => {
+    screenshotSelection?.controller.abort();
     const pending = get().pendingAttachments;
     cancelPendingAttachments(pending);
     set({ pendingAttachments: [] });
@@ -1045,9 +1099,10 @@ export const useChat = create<ChatState>((set, get) => ({
     const records = await getConversationMessages(id).catch(() => null);
     if (records === null) return false;
     if (requestId !== conversationOpenRequestId) return false;
-    // A run can start while IndexedDB is loading. Fence it immediately before
-    // installing B so its callbacks and finally cannot observe B's state.
+    // A run or attachment can start while IndexedDB is loading. Clear them
+    // before installing the new conversation so they stay with its predecessor.
     invalidateActiveRun(set, get);
+    if (get().pendingAttachments.length > 0) get().disposeAttachments();
     conversationEpoch += 1;
     const messages: UIMessage[] = records
       .filter((r) => r.role !== 'system')

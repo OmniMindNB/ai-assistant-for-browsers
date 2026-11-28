@@ -3,6 +3,7 @@ import {
   type BatchClickOutcome,
   type CaptureScreenshotPayload,
   type CaptureScreenshotResult,
+  type ScreenshotRegion,
   type ClickElementPayload,
   type ClickElementResult,
   type FillFormFieldOutcome,
@@ -164,8 +165,10 @@ import {
   SCREENSHOT_MAX_BYTES,
   SCREENSHOT_MAX_EDGE,
   encodeBase64,
+  planScreenshotCrop,
   planScreenshotResize,
 } from '@/lib/agent/screenshot-image';
+import { captureScreenshot } from '@/lib/agent/screenshot-tab';
 import { createScriptWorld } from '@/lib/agent/script-world';
 import { runScript } from '@/lib/agent/run-script';
 
@@ -588,7 +591,14 @@ async function handleMessage(message: Message, sender?: MessageSender): Promise<
       return probeSubmitIntent(message.payload as ProbeClickTargetPayload, requireTabId(message));
 
     case 'CAPTURE_SCREENSHOT':
-      return captureScreenshotWithoutOverlay(message.payload as CaptureScreenshotPayload, requireTabId(message));
+      return captureScreenshotWithoutOverlay(message.payload as CaptureScreenshotPayload | undefined, requireTabId(message));
+
+    case 'CAPTURE_SCREENSHOT_REGION': {
+      if (sender?.url !== browser.runtime.getURL(`/${SIDE_PANEL_PATH}`)) throw new Error('截图请求须来自侧边栏。');
+      const region = message.payload as ScreenshotRegion | undefined;
+      if (!region) throw new Error('截图请求缺少选区。');
+      return captureScreenshotWithoutOverlay(undefined, requireTabId(message), region);
+    }
 
     case 'SET_STYLE':
       return setStyle(message.payload as SetStylePayload, requireTabId(message));
@@ -1414,26 +1424,6 @@ async function getPageMeta(tabId: number): Promise<PageMetaResult> {
   });
 }
 
-async function captureScreenshot(
-  payload: CaptureScreenshotPayload,
-  tabId: number,
-): Promise<{ dataUrl: string }> {
-  const tab = await resolveTargetTab(tabId);
-  if (!tab.active) {
-    // chrome.tabs.captureVisibleTab 只能截取"当前可见"的标签页，没有按 tabId 截图的 API；
-    // 如果回合固定的目标标签页当前不可见（比如用户切去了别的标签页），
-    // 与其静默截到错误的页面，不如明确报错。
-    throw new Error('目标标签页当前不是可见标签页，无法截图（Chrome 只能截取当前可见标签页）。请切换回该标签页后重试。');
-  }
-  const format = payload?.format ?? 'png';
-  const quality = payload?.quality;
-  const dataUrl = await browser.tabs.captureVisibleTab(tab.windowId, {
-    format,
-    quality: format === 'jpeg' ? quality : undefined,
-  });
-  return { dataUrl };
-}
-
 async function executeInTab<TInput, TResult>(
   tabId: number,
   input: TInput,
@@ -2222,15 +2212,16 @@ browser.tabs.onRemoved.addListener((tabId) => {
  * 拍进去当成页面内容——模型会据此推断页面上有个它没见过的紫色边框和箭头。
  */
 async function captureScreenshotWithoutOverlay(
-  payload: CaptureScreenshotPayload,
+  payload: CaptureScreenshotPayload | undefined,
   tabId: number,
+  region?: ScreenshotRegion,
 ): Promise<CaptureScreenshotResult> {
   const state = await getOverlayForTab(tabId);
-  if (!state) return shrinkScreenshot(await captureScreenshot(payload, tabId));
+  if (!state) return shrinkScreenshot(await captureScreenshot(payload, tabId), region);
 
   await pushOverlayToTab(tabId, { active: false });
   try {
-    return shrinkScreenshot(await captureScreenshot(payload, tabId));
+    return shrinkScreenshot(await captureScreenshot(payload, tabId), region);
   } finally {
     await pushOverlayToTab(tabId, { active: true, label: state.label, cursor: state.cursor });
   }
@@ -2243,15 +2234,18 @@ async function captureScreenshotWithoutOverlay(
  * 注意：service worker 里没有 FileReader，blob → base64 只能走 arrayBuffer +
  * 分块 btoa（见 encodeBase64）。
  */
-async function shrinkScreenshot(captured: { dataUrl: string }): Promise<CaptureScreenshotResult> {
+async function shrinkScreenshot(captured: { dataUrl: string }, region?: ScreenshotRegion): Promise<CaptureScreenshotResult> {
   const sourceBlob = await (await fetch(captured.dataUrl)).blob();
   const bitmap = await createImageBitmap(sourceBlob);
   try {
-    const plan = planScreenshotResize(bitmap.width, bitmap.height, SCREENSHOT_MAX_EDGE);
+    const crop = region
+      ? planScreenshotCrop(region, bitmap.width, bitmap.height)
+      : { x: 0, y: 0, width: bitmap.width, height: bitmap.height };
+    const plan = planScreenshotResize(crop.width, crop.height, SCREENSHOT_MAX_EDGE);
     const canvas = new OffscreenCanvas(plan.width, plan.height);
     const context = canvas.getContext('2d');
     if (!context) throw new Error('无法创建离屏画布上下文');
-    context.drawImage(bitmap, 0, 0, plan.width, plan.height);
+    context.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, plan.width, plan.height);
 
     let blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: SCREENSHOT_JPEG_QUALITY });
     if (blob.size > SCREENSHOT_MAX_BYTES) {

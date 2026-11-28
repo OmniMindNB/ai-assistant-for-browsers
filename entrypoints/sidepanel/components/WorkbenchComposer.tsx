@@ -24,7 +24,7 @@ import { findMentionQuery, type MentionQuery, type ReferencableTab } from '@/lib
 import { AttachmentChip } from './AttachmentChip';
 import { PageContextChip } from './PageContextChip';
 import { TabRefChip } from './TabRefChip';
-import { IconCheck, IconChevronDown, IconClose, IconPaperclip, IconPlay, IconPlus, IconSend, IconStop } from '../icons';
+import { IconCheck, IconChevronDown, IconClose, IconMonitor, IconPaperclip, IconPlay, IconPlus, IconSend, IconStop } from '../icons';
 
 export interface WorkbenchComposerProps {
   busy: boolean;
@@ -49,6 +49,7 @@ export interface WorkbenchComposerProps {
   onSelectProviderModel(providerId: string, model: string): void;
   onClearQuotedSelection(): void;
   onAddAttachmentFiles(files: FileList | File[]): void;
+  onCapturePageScreenshot(): void;
   onRemoveAttachment(id: string): void;
   onRetryAttachment(id: string): void;
   /** 用户 @ 引用进来的只读标签页；chip 常驻显示，直到用户移除。 */
@@ -88,6 +89,7 @@ export function WorkbenchComposer({
   onSelectProviderModel,
   onClearQuotedSelection,
   onAddAttachmentFiles,
+  onCapturePageScreenshot,
   onRemoveAttachment,
   onRetryAttachment,
   tabReferences,
@@ -339,6 +341,12 @@ export function WorkbenchComposer({
     fileInputRef.current?.click();
   }
 
+  function choosePageScreenshot() {
+    setOpenPopover(null);
+    onCapturePageScreenshot();
+    textareaRef.current?.focus();
+  }
+
   function focusModelItem(index: number) {
     setOpenPopover('models');
     requestAnimationFrame(() => modelItemRefs.current[index]?.focus());
@@ -385,6 +393,15 @@ export function WorkbenchComposer({
     const nextFocused = event.relatedTarget;
     if (nextFocused instanceof Node && event.currentTarget.contains(nextFocused)) return;
     setOpenPopover(null);
+  }
+
+  function handleComposerKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+    const capture = attachments.find((attachment) => attachment.status === 'capturing');
+    if (!capture) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onRemoveAttachment(capture.id);
   }
 
   function handleTextareaKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -503,7 +520,7 @@ export function WorkbenchComposer({
   }
 
   return (
-    <div ref={rootRef} onBlur={handleComposerBlur} className="relative border-t border-neutral-200 bg-neutral-50 px-3 py-3 dark:border-neutral-800 dark:bg-neutral-950">
+    <div ref={rootRef} onBlur={handleComposerBlur} onKeyDownCapture={handleComposerKeyDown} className="relative border-t border-neutral-200 bg-neutral-50 px-3 py-3 dark:border-neutral-800 dark:bg-neutral-950">
       <div className="mx-auto max-w-3xl">
         {pageContextNotice && (
           <div role={pageContextNotice.retryable ? 'alert' : 'status'} aria-live={pageContextNotice.retryable ? 'assertive' : 'polite'} className="mb-2 flex flex-wrap items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
@@ -739,6 +756,16 @@ export function WorkbenchComposer({
                 >
                   <IconPaperclip className="h-4 w-4 shrink-0 text-neutral-500 dark:text-neutral-400" />
                   <span className="truncate">{t('workbench.attachButtonLabel')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={requestBlocked}
+                  onClick={choosePageScreenshot}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-neutral-700 transition-colors hover:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                >
+                  <IconMonitor className="h-4 w-4 shrink-0 text-neutral-500 dark:text-neutral-400" />
+                  <span className="truncate">{t('workbench.screenshotButtonLabel')}</span>
                 </button>
               </div>
             )}
