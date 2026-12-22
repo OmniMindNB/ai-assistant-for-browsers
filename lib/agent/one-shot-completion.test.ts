@@ -10,9 +10,20 @@ const anthropic = { baseURL: 'https://api.anthropic.com', apiKey: 'sk-ant', mode
 const responses = { baseURL: 'https://api.openai.com/v1', apiKey: 'sk-oa', model: 'gpt-6-astra', api: 'openai-responses' as const };
 
 describe('completeOnce', () => {
-  it('sends a non-streaming OpenAI-compatible request with system and user messages and returns the reply text', async () => {
+  // 与 pi-ai 的 openai-completions 一致：默认 supportsUsageInStreaming 为真，
+  // stream 与 stream_options 成对发送，SSE 正文收齐后一次返回。推理增量不进
+  // 正文，include_usage 的末尾 chunk（choices 为空）跳过。
+  it('sends stream and stream_options together and joins the streamed reply text', async () => {
+    const sse = [
+      'data: {"choices":[{"delta":{"reasoning_content":"想"},"finish_reason":null}]}',
+      'data: {"choices":[{"delta":{"content":"hel"},"finish_reason":null}]}',
+      'data: {"choices":[{"delta":{"content":"lo"},"finish_reason":"stop"}]}',
+      'data: {"choices":[],"usage":{"total_tokens":3}}',
+      'data: [DONE]',
+      '',
+    ].join('\n');
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ choices: [{ message: { content: 'hello' } }] }), { status: 200 }),
+      new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
     );
     vi.stubGlobal('fetch', fetchMock);
 
@@ -25,12 +36,20 @@ describe('completeOnce', () => {
     expect(JSON.parse(init.body as string)).toEqual({
       model: 'm1',
       max_tokens: 50,
-      stream: false,
+      stream: true,
+      stream_options: { include_usage: true },
       messages: [
         { role: 'system', content: 'sys' },
         { role: 'user', content: 'hi' },
       ],
     });
+  });
+
+  it('reports truncated: true when the streamed reply ends with finish_reason "length"', async () => {
+    const sse = 'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":"length"}]}\n\ndata: [DONE]\n';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(sse, { status: 200 })));
+    const result = await completeOnce(openai, { user: 'hi', maxTokens: 50 });
+    expect(result).toEqual({ ok: true, text: 'partial', truncated: true });
   });
 
   it('omits the system message when none is given', async () => {

@@ -169,6 +169,23 @@ describe('browserOpenAIStream', () => {
     expect(events.filter((event) => event.type === 'start')).toHaveLength(1);
   });
 
+  // 与 pi-ai 的 openai-completions 一致：默认 supportsUsageInStreaming 为真，
+  // 每次请求 stream 与 stream_options 成对发送（个别网关强制成对，单独发
+  // stream 会 400）。
+  it('sends stream and stream_options together by default', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(sseResponse([{ choices: [{ delta: { content: '好了' }, finish_reason: 'stop' }] }]));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const stream = browserOpenAIStream(makeModel(), contextWithTools([]), { apiKey: 'k' }) as AssistantMessageEventStream;
+    const events = await collectEvents(stream);
+
+    const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string);
+    expect(body).toMatchObject({ stream: true, stream_options: { include_usage: true } });
+    expect(events.at(-1)?.type).toBe('done');
+  });
+
   // 用户点"停止"时 agent.abort() 会让这条 fetch 以 AbortError 失败。它不是故障：收尾消息必须
   // 标成 stopReason:'aborted'，否则 run-registry 的 describeEmptyAgentRun 只看得到 'error'，
   // 把用户自己的停止说成"模型调用失败：signal is aborted without reason，请检查 Base URL、

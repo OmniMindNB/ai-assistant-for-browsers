@@ -1,6 +1,11 @@
-// 非流式的一次性补全请求：设置页"测试连接"与保存指令时的"整理通用做法"共用。
-// URL 拼接、鉴权头、错误文案全部复用三条流式实现已有的规则，避免另起一份请求代码
-// （ref: docs/superpowers/specs/2026-09-23-generalized-task-playbook-design.md §4.1）。
+// 一次性补全请求：设置页"测试连接"与保存指令时的"整理通用做法"共用，收齐全文
+// 后一次返回。URL 拼接、鉴权头、错误文案全部复用三条流式实现已有的规则，避免
+// 另起一份请求代码（ref: docs/superpowers/specs/2026-09-23-generalized-task-playbook-design.md §4.1）。
+// Chat Completions 分支与 pi-ai 的 openai-completions 实现一致：默认
+// supportsUsageInStreaming 为真，每次请求都 stream: true 与
+// stream_options: { include_usage: true } 成对发送——个别企业网关强制要求
+// 成对出现，单独发 stream: false 会直接 400（2026-12-22 吉利网关转百炼
+// qwen4-max 实测）。Anthropic / Responses 分支维持非流式。
 import { openAiCompletionsUrl } from './openai-stream';
 import { openAiResponsesUrl } from './openai-responses-stream';
 import { anthropicMessagesUrl, ANTHROPIC_VERSION } from './anthropic-stream';
@@ -90,6 +95,42 @@ function readTruncated(parsed: unknown, api: ProviderApi): boolean {
   return finishReason === 'length';
 }
 
+/**
+ * 解析 Chat Completions 流式响应全文：拼接 choices[0].delta.content，
+ * finish_reason 为 "length" 记截断，chunk 里带 error 则按失败处理。推理增量
+ * （reasoning_content）不进正文，与 readReplyText 只读 message.content 一致；
+ * include_usage 的最后一个 chunk choices 为空数组，跳过即可。个别网关即使
+ * 收到 stream: true 也回普通 JSON，此时没有 data: 行，返回 undefined 交回
+ * 调用方走原有的 JSON 解析。
+ */
+function readStreamedReply(detail: string): { text: string; truncated: boolean; error?: string } | undefined {
+  let sawDataLine = false;
+  let text = '';
+  let truncated = false;
+  for (const line of detail.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) continue;
+    sawDataLine = true;
+    const data = trimmed.slice('data:'.length).trim();
+    if (!data || data === '[DONE]') continue;
+    let chunk: unknown;
+    try {
+      chunk = JSON.parse(data);
+    } catch {
+      continue;
+    }
+    const chunkError = readBodyError(chunk, data);
+    if (chunkError) return { text, truncated, error: chunkError };
+    const choices = (chunk as { choices?: unknown }).choices;
+    const first = Array.isArray(choices)
+      ? (choices[0] as { delta?: { content?: unknown }; finish_reason?: unknown } | undefined)
+      : undefined;
+    if (typeof first?.delta?.content === 'string') text += first.delta.content;
+    if (first?.finish_reason === 'length') truncated = true;
+  }
+  return sawDataLine ? { text, truncated } : undefined;
+}
+
 function buildRequest(
   target: CompletionTarget,
   request: CompleteOnceRequest,
@@ -127,7 +168,8 @@ function buildRequest(
     body: {
       model: target.model,
       max_tokens: request.maxTokens,
-      stream: false,
+      stream: true,
+      stream_options: { include_usage: true },
       messages: request.system ? [{ role: 'system', content: request.system }, userMessage] : [userMessage],
     },
     headers,
@@ -143,6 +185,19 @@ export async function completeOnce(target: CompletionTarget, request: CompleteOn
     const detail = await response.text().catch(() => '');
     if (!response.ok) {
       return { ok: false, error: describeHttpFailure(response.status, response.statusText, detail, url, target.model) };
+    }
+    if (api === 'openai-completions') {
+      const streamed = readStreamedReply(detail);
+      if (streamed) {
+        if (streamed.error) {
+          return {
+            ok: false,
+            error: `LLM 返回了 200，但响应体是一条错误：${streamed.error}\n请求地址：${url}\n模型：${target.model}`,
+          };
+        }
+        return { ok: true, text: streamed.text, truncated: streamed.truncated };
+      }
+      // 网关回的是普通 JSON，落回下面的通用解析。
     }
     let parsed: unknown;
     try {

@@ -22,7 +22,12 @@ describe('testProviderConnection', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://ark.example.com/api/coding/v3/chat/completions');
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer sk-test');
-    expect(JSON.parse(init.body as string)).toMatchObject({ model: 'kimi-k2', max_tokens: 1, stream: false });
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      model: 'kimi-k2',
+      max_tokens: 1,
+      stream: true,
+      stream_options: { include_usage: true },
+    });
   });
 
   it('reports ok for a successful Anthropic Messages response, using x-api-key and the /v1/messages URL', async () => {
