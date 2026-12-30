@@ -100,7 +100,7 @@ async function runOpenAIStream(
         stream: true,
         // 与 pi-ai 的 openai-completions 实现一致：默认 supportsUsageInStreaming
         // 为真，每次请求都 stream 与 stream_options 成对发送。个别企业网关
-        // （2026-12-22 吉利网关转百炼 qwen4-max 实测）强制要求成对出现，
+        // （2026-12-22 企业网关转百炼 qwen4-max 实测）强制要求成对出现，
         // 单独发 stream 会直接 400；usage 顺带在最后一个 chunk 回来，
         // 耗时画像开启时 recordPerfUsage 会记下它。
         stream_options: { include_usage: true },

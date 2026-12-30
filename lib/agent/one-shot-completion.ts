@@ -4,7 +4,7 @@
 // Chat Completions 分支与 pi-ai 的 openai-completions 实现一致：默认
 // supportsUsageInStreaming 为真，每次请求都 stream: true 与
 // stream_options: { include_usage: true } 成对发送——个别企业网关强制要求
-// 成对出现，单独发 stream: false 会直接 400（2026-12-22 吉利网关转百炼
+// 成对出现，单独发 stream: false 会直接 400（2026-12-22 企业网关转百炼
 // qwen4-max 实测）。Anthropic / Responses 分支维持非流式。
 import { openAiCompletionsUrl } from './openai-stream';
 import { openAiResponsesUrl } from './openai-responses-stream';
